@@ -592,16 +592,18 @@ function parseNotification(raw, pkg){
   let m = norm.match(new RegExp('([+-])\\s*([\\d][\\d.,]*)\\s*'+CUR+'\\b','i'));
   if(!m) m = norm.match(/phat sinh\s*([+-])\s*([\d][\d.,]*)/i);
   if(m){ out.type = m[1]==='+' ? 'in' : 'out'; out.amount = parseAmountStr(m[2]); out.confident = out.amount>0; }
-  const mb = norm.match(/so du[:\s]*([\d][\d.,]*)/i) || norm.match(/\bsd[:\s]*([\d][\d.,]*)/i);
+  const mb = norm.match(/so du[^0-9]{0,30}([\d][\d.,]*)/i) || norm.match(/\bsd[:\s]*([\d][\d.,]*)/i);
   if(mb) out.balance = parseAmountStr(mb[1]);
   const mn = text.match(/\bND[:\s]+(.+)$/i) || norm.match(/noi dung[:\s]+(.+)$/i);
   if(mn) out.note = mn[1].replace(/\.\s*$/,'').trim();
   if(!out.confident){
-    const m2 = norm.match(new RegExp('([\\d][\\d.,]*)\\s*'+CUR+'\\b','i'));
+    const normNoBal = norm.replace(/so du[^0-9]{0,30}[\d][\d.,]*\s*(?:vnd|vnđ|đ|₫|d)?/i,' ');
+    const m2 = normNoBal.match(new RegExp('([\\d][\\d.,]*)\\s*'+CUR+'\\b','i'));
     if(m2){ out.amount = parseAmountStr(m2[1]); out.type = /nhan|cong|ghi co|chuyen den|\+/.test(norm) ? 'in' : 'out'; out.confident = out.amount>0; }
     if(!out.note){ const ai = norm.search(new RegExp('[\\d][\\d.,]*\\s*'+CUR+'\\b','i'));
       const mc = norm.slice(ai>0?ai:0).match(/\btai\s+(.+?)\s+luc\b/i); if(mc) out.note = mc[1].trim(); }
   }
+  if(!out.note){ const ma = text.match(/Tài khoản\s*•*\s*(\d{3,})/i); if(ma) out.note = 'Tài khoản •••• '+ma[1]; }
   out.cat = guessCat((out.note||'')+' '+text, out.type||'out');
   return out;
 }
