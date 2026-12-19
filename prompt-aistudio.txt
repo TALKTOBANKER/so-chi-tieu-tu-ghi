@@ -1,4 +1,4 @@
-Đóng gói app Android "Sổ Chi Tiêu" từ repo này. App là sổ chi tiêu tự ghi từ thông báo ngân hàng, kèm loa đọc to số tiền mỗi khi có biến động số dư. Giao diện web đã có sẵn trong index.html (một file duy nhất, tự chứa, dữ liệu lưu localStorage). Nhiệm vụ của bạn: bọc WebView + viết phần gốc Android để đọc thông báo ngân hàng thật và phát tiếng bằng loa. CHƯA gắn thu phí hay gói tháng trong bản này (chủ app test và dùng trước, gắn Google Play Billing sau).
+Đóng gói app Android "Sổ Chi Tiêu Tự Động" (slogan: Ghi tiền tự động – Đọc tiền tức thì) từ repo này. App là sổ chi tiêu tự ghi từ thông báo ngân hàng, kèm loa đọc to số tiền mỗi khi có biến động số dư. Giao diện web đã có sẵn trong index.html (một file duy nhất, tự chứa, dữ liệu lưu localStorage). Nhiệm vụ của bạn: bọc WebView + viết phần gốc Android để đọc thông báo ngân hàng thật và phát tiếng bằng loa. CHƯA gắn thu phí hay gói tháng trong bản này (chủ app test và dùng trước, gắn Google Play Billing sau).
 
 YÊU CẦU BẮT BUỘC:
 

@@ -1,4 +1,4 @@
-# Sổ Chi Tiêu — tự ghi từ thông báo ngân hàng, loa đọc số tiền
+# Sổ Chi Tiêu Tự Động — Ghi tiền tự động – Đọc tiền tức thì
 
 App sổ chi tiêu cho người Việt: khi app ngân hàng báo biến động số dư, app tự đọc thông báo, ghi vào sổ và đọc to số tiền bằng loa (loa điện thoại hoặc loa Bluetooth), giống loa báo tiền ở quầy thu ngân.
 
