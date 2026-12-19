@@ -1,0 +1,38 @@
+Đóng gói app Android "Sổ Chi Tiêu" từ repo này. App là sổ chi tiêu tự ghi từ thông báo ngân hàng, kèm loa đọc to số tiền mỗi khi có biến động số dư. Giao diện web đã có sẵn trong index.html (một file duy nhất, tự chứa, dữ liệu lưu localStorage). Nhiệm vụ của bạn: bọc WebView + viết phần gốc Android để đọc thông báo ngân hàng thật và phát tiếng bằng loa. CHƯA gắn thu phí hay gói tháng trong bản này (chủ app test và dùng trước, gắn Google Play Billing sau).
+
+YÊU CẦU BẮT BUỘC:
+
+1. WebView
+- Tải index.html trong assets của app, chạy offline hoàn toàn (không cần mạng cho phần sổ).
+- Bật JavaScript và DOM storage (localStorage phải lưu được bền vững sau khi đóng mở app).
+- Hướng dọc (portrait), toàn màn hình theo vùng an toàn, nút Back của Android: nếu đang mở sheet/hộp thoại trong web thì đóng sheet trước, ở màn hình chính thì thoát app.
+- Không sửa nội dung/logic trong index.html; chỉ bọc và nối cầu (bridge) theo mục 2 và 3.
+
+2. Đọc thông báo ngân hàng (phần gốc Android)
+- Viết NotificationListenerService. App có nút "Bật đọc thông báo ngân hàng" mở màn hình cài đặt quyền truy cập thông báo của hệ thống (Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).
+- Trước khi mở cài đặt, hiện màn hình giải thích rõ ràng (prominent disclosure): app chỉ đọc thông báo biến động số dư của app ngân hàng để tự ghi vào sổ chi tiêu trên chính điện thoại; app không hỏi mật khẩu ngân hàng, không đọc mã OTP, không gửi dữ liệu đi đâu.
+- Chỉ xử lý thông báo từ các gói app ngân hàng/ví sau (so khớp theo package name, cho phép mở rộng danh sách): Vietcombank (com.VCB), Techcombank (vn.com.techcombank.bb.app), MB Bank (com.mbmobile), ACB (mobile.acb.com.vn), VPBank (com.vpbankonline), VIB (com.vib.myvib2), BIDV (com.vnpay.bidv), Agribank (com.vnpay.Agribank3g), TPBank (com.tpbankquickpay). Bỏ qua thông báo không chứa số tiền.
+- Khi có thông báo: lấy tiêu đề + nội dung text, gọi JavaScript trong WebView: window.onBankNotification(text, packageName). Phần web đã có sẵn bộ đọc thông báo (parse số tiền, ngân hàng, danh mục) và tự ghi sổ hoặc đưa vào hàng "Duyệt tay" khi chưa chắc chắn. Nếu WebView chưa sẵn sàng, xếp hàng đợi và gửi khi web tải xong; không mất thông báo.
+- Không lưu nội dung thông báo thô ra ngoài app; chỉ phần web xử lý và lưu giao dịch vào sổ.
+
+3. Loa đọc số tiền (phần gốc Android)
+- Dùng TextToSpeech gốc của Android, ngôn ngữ tiếng Việt (vi-VN). Khi phần web ghi nhận một giao dịch, web gọi cầu Android.speak(text) — bạn triển khai @JavascriptInterface tên "Android" với hàm speak(String). Đọc to ngay cả khi màn hình tắt hoặc app chạy nền, phát qua loa điện thoại hoặc loa Bluetooth đang kết nối (dùng luồng âm thanh media thông thường).
+- Nếu máy chưa có giọng tiếng Việt, dùng giọng mặc định của máy và báo trong app hướng dẫn cài giọng tiếng Việt (Cài đặt → Ngôn ngữ → Chuyển văn bản thành giọng nói).
+- Tôn trọng công tắc loa trong web: web chỉ gọi Android.speak khi loa đang bật.
+
+4. Trợ lý AI (giữ nguyên trong web)
+- Phần web đã có trợ lý AI dùng khóa API do người dùng tự nhập (OpenRouter hoặc Gemini), lưu trong localStorage của WebView (vùng lưu trữ riêng của app). Không cần sửa; chỉ bảo đảm WebView cho phép fetch HTTPS tới api.openrouter.ai và generativelanguage.googleapis.com.
+
+5. Quyền và khai báo
+- Manifest: khai báo NotificationListenerService đúng chuẩn (permission BIND_NOTIFICATION_LISTENER_SERVICE, intent-filter NotificationListenerService). Không xin quyền đọc SMS, danh bạ, vị trí hay quyền thừa nào khác.
+- targetSdk mới nhất mà Play yêu cầu; versionCode 1, versionName 1.0.
+- applicationId mới, ví dụ com.aistudio.sochitieu (đổi theo dự án của bạn, giữ cố định sau này).
+
+6. Kiểm tra trước khi giao
+- Cài bản thử: cấp quyền thông báo, gửi một thông báo mẫu (hoặc dùng nút mẫu trong web) → giao dịch tự vào sổ và loa đọc to đúng số tiền.
+- Tắt màn hình, gửi thông báo mẫu → loa vẫn đọc.
+- Kết nối loa Bluetooth → tiếng phát qua loa Bluetooth.
+- Đóng mở lại app → dữ liệu sổ còn nguyên.
+- Mở các tab Giao dịch, Ngân sách, Ví, Tổng kết, Cài đặt không lỗi; nhập tay một khoản chi bằng bàn phím tính tiền ra đúng kết quả.
+
+LƯU Ý CHO CHỦ APP (không phải việc của bạn): khi đưa lên CH Play cần điền khai báo quyền truy cập thông báo (Notification Access declaration) và khai báo tính năng tài chính: app không kết nối trực tiếp tới ngân hàng, không thu thập mật khẩu/OTP, dữ liệu chỉ lưu trên máy. Gói tháng 39.000đ + dùng thử 10 ngày sẽ gắn ở bản sau.
