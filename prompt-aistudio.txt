@@ -2,9 +2,10 @@
 
 YÊU CẦU BẮT BUỘC:
 
-1. WebView
-- Tải index.html trong assets của app, chạy offline hoàn toàn (không cần mạng cho phần sổ).
-- Bật JavaScript và DOM storage (localStorage phải lưu được bền vững sau khi đóng mở app).
+1. WebView (tải giao diện từ web để tự cập nhật)
+- WebView tải giao diện từ địa chỉ: https://talktobanker.github.io/so-chi-tieu-tu-ghi/ (trang web của chính repo này, chủ app cập nhật giao diện tại đó; app mở lên là thấy bản mới, không cần cài lại app).
+- Bật bộ nhớ đệm (cache) của WebView để lần mở sau nhanh và vẫn mở được khi mạng chập chờn; vẫn đóng kèm một bản index.html trong assets làm dự phòng khi chưa có mạng lần đầu, và ưu tiên bản web khi có mạng.
+- Bật JavaScript và DOM storage (localStorage phải lưu được bền vững sau khi đóng mở app; dữ liệu sổ lưu theo địa chỉ web trên).
 - Hướng dọc (portrait), toàn màn hình theo vùng an toàn, nút Back của Android: nếu đang mở sheet/hộp thoại trong web thì đóng sheet trước, ở màn hình chính thì thoát app.
 - Không sửa nội dung/logic trong index.html; chỉ bọc và nối cầu (bridge) theo mục 2 và 3.
 
