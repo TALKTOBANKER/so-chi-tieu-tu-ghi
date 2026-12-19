@@ -578,23 +578,29 @@ function guessCat(text, type){
   for(const [re,cat] of KEYWORD_CAT){ if(re.test(text)) return cat; }
   return type==='in' ? 'inother' : 'other';
 }
-function parseNotification(raw){
+function stripVi(s){ return s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D'); }
+const BANK_BY_PKG = {'com.VCB':'Vietcombank','vn.com.techcombank.bb.app':'Techcombank','com.mbmobile':'MB Bank','mobile.acb.com.vn':'ACB','com.vpbankonline':'VPBank','com.vib.myvib2':'VIB','com.vnpay.bidv':'BIDV','com.vnpay.Agribank3g':'Agribank','com.tpbankquickpay':'TPBank'};
+function parseNotification(raw, pkg){
   const text = raw.trim();
+  const norm = stripVi(text).replace(/₫/g,'d');
   const out = {raw:text, amount:0, type:null, balance:null, note:'', cat:null, confident:false, bank:'Không rõ'};
+  if(pkg && BANK_BY_PKG[pkg]) out.bank = BANK_BY_PKG[pkg];
   const banks = [[/vcb|vietcombank/i,'Vietcombank'],[/techcombank|tcb/i,'Techcombank'],[/mbbank|\bmb\b/i,'MB Bank'],
     [/vpbank/i,'VPBank'],[/\bvib\b/i,'VIB'],[/\bacb\b/i,'ACB'],[/bidv/i,'BIDV'],[/agribank/i,'Agribank'],[/tpbank/i,'TPBank']];
-  for(const [re,name] of banks){ if(re.test(text)){ out.bank=name; break; } }
-  const m = text.match(/([+-])\s*([\d][\d.,]*)\s*(?:vnd|vnđ|đ|d)\b/i);
+  if(out.bank==='Không rõ'){ for(const [re,name] of banks){ if(re.test(norm)){ out.bank=name; break; } } }
+  const CUR = '(?:vnd|vnđ|đ|₫|d)';
+  let m = norm.match(new RegExp('([+-])\\s*([\\d][\\d.,]*)\\s*'+CUR+'\\b','i'));
+  if(!m) m = norm.match(/phat sinh\s*([+-])\s*([\d][\d.,]*)/i);
   if(m){ out.type = m[1]==='+' ? 'in' : 'out'; out.amount = parseAmountStr(m[2]); out.confident = out.amount>0; }
-  const mb = text.match(/\bSD[:\s]*([\d][\d.,]*)/i) || text.match(/so du[:\s]*([\d][\d.,]*)/i);
+  const mb = norm.match(/so du[:\s]*([\d][\d.,]*)/i) || norm.match(/\bsd[:\s]*([\d][\d.,]*)/i);
   if(mb) out.balance = parseAmountStr(mb[1]);
-  const mn = text.match(/\bND[:\s]+(.+)$/i) || text.match(/noi dung[:\s]+(.+)$/i);
+  const mn = text.match(/\bND[:\s]+(.+)$/i) || norm.match(/noi dung[:\s]+(.+)$/i);
   if(mn) out.note = mn[1].replace(/\.\s*$/,'').trim();
   if(!out.confident){
-    const m2 = text.match(/([\d][\d.,]*)\s*(?:vnd|vnđ|đ|d)\b/i);
-    if(m2){ out.amount = parseAmountStr(m2[1]); out.type = /nhan|cong|\+|chuyen den/i.test(text) ? 'in' : 'out'; }
-    if(!out.note){ const ai = text.search(/[\d][\d.,]*\s*(?:vnd|vnđ|đ|d)\b/i);
-      const mc = text.slice(ai>0?ai:0).match(/\btai\s+(.+?)\s+luc\b/i); if(mc) out.note = mc[1].trim(); }
+    const m2 = norm.match(new RegExp('([\\d][\\d.,]*)\\s*'+CUR+'\\b','i'));
+    if(m2){ out.amount = parseAmountStr(m2[1]); out.type = /nhan|cong|ghi co|chuyen den|\+/.test(norm) ? 'in' : 'out'; out.confident = out.amount>0; }
+    if(!out.note){ const ai = norm.search(new RegExp('[\\d][\\d.,]*\\s*'+CUR+'\\b','i'));
+      const mc = norm.slice(ai>0?ai:0).match(/\btai\s+(.+?)\s+luc\b/i); if(mc) out.note = mc[1].trim(); }
   }
   out.cat = guessCat((out.note||'')+' '+text, out.type||'out');
   return out;
@@ -631,14 +637,14 @@ window.onBankNotification = function(text, pkg){
   try{
     const raw = String(text||'').trim();
     if(!raw) return;
-    ingestNotification(raw);
+    ingestNotification(raw, pkg);
   }catch(e){}
 };
 window.onAndroidReady = function(){
   try{ if(window.Android && Android.webReady) Android.webReady(); }catch(e){}
 };
-async function ingestNotification(raw){
-  const p = parseNotification(raw);
+async function ingestNotification(raw, pkg){
+  const p = parseNotification(raw, pkg);
   const resEl = document.getElementById('parseResult');
   if(p.confident){
     const tx = addTx({type:p.type, amount:p.amount, cat:p.cat, wallet:walletForBank(p.bank),
@@ -674,6 +680,7 @@ async function ingestNotification(raw){
     resEl4.innerHTML='🟡 App chưa đọc chắc thông báo này nên chưa ghi tự động. Đã đưa vào <b>Duyệt tay</b> để bạn xem lại.'; }
   else if(resEl4){ resEl4.className='parse-result warn'; }
   toast('Đã đưa vào Duyệt tay');
+  speak('Có một giao dịch mới cần bạn duyệt trong sổ.');
   return null;
 }
 
