@@ -463,7 +463,7 @@ const SAMPLES = [
 
 /* ============ trạng thái ============ */
 const LS_KEY = 'sct_state_v1';
-const APP_BUILD = '2026-12-20-tien-khuyen-mai';
+const APP_BUILD = '2026-12-20-tao-list-tu-do';
 function uid(){ return Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4); }
 function todayISO(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function seedState(){
@@ -780,6 +780,20 @@ function pullNamesToList(keys, listId, listName){
   save();
   return listId;
 }
+function listNameTaken(name, exceptId){
+  const nk = normKw(name);
+  return Object.keys(S.lists||{}).some(id=>id!==exceptId && normKw(S.lists[id].name)===nk);
+}
+function createList(name){
+  name = String(name||'').trim();
+  if(!name) return {err:'Bạn đặt tên danh sách trước nhé'};
+  if(listNameTaken(name)) return {err:'Đã có danh sách tên này rồi, bạn chọn tên khác nhé'};
+  S.lists = S.lists || {};
+  const id = uid();
+  S.lists[id] = {name, created:new Date().toISOString()};
+  save();
+  return {id};
+}
 function untrackPerson(key){
   if(S.tracked) delete S.tracked[key];
   S.txs.forEach(t=>{ if(t.counterparty===key && String(t.cat).startsWith('list:')) t.cat='other'; });
@@ -997,7 +1011,7 @@ function openNameFilter(){
     + '<button class="btn" id="kwSearchBtn" style="margin-top:10px">Tìm trong mục Khác</button>'
     + '<div id="kwResults"></div>';
   h += '<div class="sec-head" style="margin-top:16px"><h2>Tên trong mục Khác</h2><span class="hint">'+otherKeys.length+' tên</span></div>';
-  if(!otherKeys.length){ h += '<div class="card empty"><span class="big">🔎</span>Chưa có tên nào trong mục Khác.<br>Khi có giao dịch chuyển khoản với một người, tên của họ sẽ hiện ở đây để bạn chọn.</div>'; }
+  if(!otherKeys.length){ h += '<div class="card empty"><span class="big">🔎</span>Chưa có tên nào trong mục Khác.<br>Khi có giao dịch chuyển khoản với một người, tên của họ sẽ hiện ở đây để bạn chọn. Bạn vẫn tạo danh sách trước được ở ngay dưới đây.</div>'; }
   else{
     h += otherKeys.map(k=>{
       const tt = personTotals(k);
@@ -1005,14 +1019,15 @@ function openNameFilter(){
         + '<div class="review-raw">Đã nhận +'+fmt(tt.inn)+' · Đã chi −'+fmt(tt.out)+' · Chênh '+(tt.net<0?'−':'+')+fmt(Math.abs(tt.net))+'</div>'
         + '<div class="review-actions"><button class="ra-ok" data-person-view="'+esc(k)+'">Xem khoản</button></div></div>';
     }).join('');
-    h += '<div class="field" style="margin-top:12px"><label>Tên danh sách mới</label><input class="inp" id="newListName" placeholder="Ví dụ: Tiền người thân"></div>'
-      + '<button class="btn" id="createListBtn" style="margin-top:10px">Tạo danh sách & đưa tên đã chọn vào</button>';
     if(listIds.length){
       h += '<div style="margin-top:10px">' + listIds.map(id=>'<button class="btn ghost" data-pull-to="'+esc(id)+'" style="margin-bottom:8px">Đưa tên đã chọn vào "'+esc(S.lists[id].name)+'"</button>').join('') + '</div>';
     }
   }
+  h += '<div class="field" style="margin-top:12px"><label>Tạo danh sách mới</label><input class="inp" id="newListName" placeholder="Ví dụ: Tiền người thân"></div>'
+    + '<div style="color:var(--muted);font-size:13px;line-height:1.5;margin-top:6px">Bạn tạo danh sách trống trước cũng được, sau này có tên mới thì đưa vào. Nếu bạn đã tick chọn tên ở trên, các tên đó sẽ vào luôn danh sách này.</div>'
+    + '<button class="btn" id="createListBtn" style="margin-top:10px">Tạo danh sách mới</button>';
   h += '<div class="sec-head" style="margin-top:18px"><h2>Danh sách theo dõi</h2><span class="hint">'+listIds.length+' danh sách</span></div>';
-  if(!listIds.length){ h += '<div class="card empty">Chưa có danh sách nào.<br>Chọn tên ở trên rồi tạo danh sách đầu tiên của bạn.</div>'; }
+  if(!listIds.length){ h += '<div class="card empty">Chưa có danh sách nào.<br>Tạo danh sách đầu tiên của bạn ở ô "Tạo danh sách mới" phía trên.</div>'; }
   else{
     h += listIds.map(id=>{
       const L = S.lists[id];
@@ -1062,9 +1077,11 @@ function openNameFilter(){
   const createBtn = document.getElementById('createListBtn');
   if(createBtn) createBtn.onclick=()=>{
     const keys = picked(); const name = document.getElementById('newListName').value.trim();
-    if(!keys.length){ toast('Bạn chọn ít nhất một tên trước nhé'); return; }
-    if(!name){ toast('Bạn đặt tên danh sách trước nhé'); return; }
-    pullNamesToList(keys, null, name); openNameFilter(); render(); toast('Đã tạo danh sách '+name);
+    const r = createList(name);
+    if(r.err){ toast(r.err); return; }
+    if(keys.length) pullNamesToList(keys, r.id);
+    openNameFilter(); render();
+    toast(keys.length ? 'Đã tạo danh sách '+name+' và đưa '+keys.length+' tên vào' : 'Đã tạo danh sách '+name);
   };
   sheet.querySelectorAll('[data-pull-to]').forEach(b=>b.onclick=()=>{
     const keys = picked(); if(!keys.length){ toast('Bạn chọn ít nhất một tên trước nhé'); return; }
@@ -1079,6 +1096,7 @@ function openNameFilter(){
     openSheet('<h3>Đổi tên danh sách</h3><div class="field"><label>Tên danh sách</label><input class="inp" id="listNameInp" value="'+esc(L.name)+'"></div><button class="btn" id="listNameSave" style="margin-top:14px">Lưu tên</button>');
     document.getElementById('listNameSave').onclick=()=>{
       const v = document.getElementById('listNameInp').value.trim(); if(!v){ toast('Bạn nhập tên trước nhé'); return; }
+      if(listNameTaken(v, id)){ toast('Đã có danh sách tên này rồi, bạn chọn tên khác nhé'); return; }
       L.name = v; save(); openNameFilter(); render(); toast('Đã đổi tên danh sách');
     };
   });
