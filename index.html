@@ -463,7 +463,7 @@ const SAMPLES = [
 
 /* ============ trạng thái ============ */
 const LS_KEY = 'sct_state_v1';
-const APP_BUILD = '2026-12-21-chong-trung-vi-ngan-hang';
+const APP_BUILD = '2026-12-22-hien-noi-dung-shopee';
 function uid(){ return Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4); }
 function todayISO(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function seedState(){
@@ -601,6 +601,15 @@ function guessCat(text, type){
   return type==='in' ? 'inother' : 'other';
 }
 function stripVi(s){ return s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D'); }
+/* Ghi chú hiển thị: bỏ mã giao dịch số dài (12 số trở lên) cho dễ đọc,
+   giữ lại phần nội dung có nghĩa như "Shopee affiliate auto withdraw". */
+function cleanMemoNote(s){
+  return String(s||'')
+    .replace(/\b\d{12,}\b/g,' ')
+    .replace(/\s+/g,' ')
+    .replace(/^[\s:;,.·-]+|[\s:;,.·-]+$/g,'')
+    .trim();
+}
 const BANK_BY_PKG = {'com.VCB':'Vietcombank','vn.com.techcombank.bb.app':'Techcombank','com.mbmobile':'MB Bank','mobile.acb.com.vn':'ACB','com.vpbankonline':'VPBank','com.vpbank.neo':'VPBank','vn.com.vpbank':'VPBank','com.vpbank':'VPBank','com.vib.myvib2':'VIB','com.vnpay.bidv':'BIDV','com.vnpay.Agribank3g':'Agribank','com.tpbankquickpay':'TPBank'};
 function parseNotification(raw, pkg){
   const text = raw.trim();
@@ -629,7 +638,7 @@ function parseNotification(raw, pkg){
   const balSpan = balSpans[0] || null;
   const mn = text.match(/\bND[:\s]+(.+)$/i) || norm.match(/noi dung[:\s]+(.+)$/i) || norm.match(/\bnd[:\s]+(.+)$/i);
   let memoNote = '';
-  if(mn){ out.note = mn[1].split(/\bso du\b|\bsd[:\s]/i)[0].replace(/[.\s]+$/,'').trim(); memoNote = out.note; }
+  if(mn){ out.note = cleanMemoNote(mn[1].split(/\bso du\b|\bsd[:\s]/i)[0]); memoNote = out.note; }
   let moneyAmt = out.amount>0;
   if(!out.confident){
     let normNoBal = norm;
@@ -653,6 +662,25 @@ function parseNotification(raw, pkg){
      (không bằng chứng giao dịch thật) thì bỏ qua luôn, không đưa vào Duyệt tay. */
   out.ignored = !evidence;
   if(out.ignored){ out.confident = false; }
+  /* Thông báo không có nhãn ND/Nội dung (vd VIB chỉ ghi tài khoản + số tiền rồi
+     tới nội dung): tách phần chữ còn lại sau khi bỏ tên ngân hàng, tài khoản,
+     số tiền, số dư, ngày giờ — phần đó là nội dung giao dịch, dùng làm ghi chú
+     thay vì chỉ hiện số tài khoản. */
+  if(!memoNote && m){
+    let rest = ' '+norm+' ';
+    for(const [bs,be] of balSpans.slice().sort((x,y)=>y[0]-x[0])){ rest = rest.slice(0,bs+1)+' '+rest.slice(be+1); }
+    rest = rest
+      .replace(/tai khoan\s*[•*x]+\s*\d+/gi,' ')
+      .replace(/\btk\s*[•*x]*\s*\d{3,}\b/gi,' ')
+      .replace(/[+-]\s*[\d][\d.,]*\s*(?:vnd|vnđ|đ|₫|d)?\b/gi,' ')
+      .replace(/\bsd[:\s]*[\d][\d.,]*\s*(?:vnd|d)?/gi,' ')
+      .replace(/\b\d{1,2}[\/\-]\d{1,2}([\/\-]\d{2,4})?\b/g,' ')
+      .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g,' ')
+      .replace(/\b(myvib|vib|vcb|vietcombank|vpbank|techcombank|mbbank|acb|bidv|agribank|tpbank)\b/gi,' ')
+      .replace(/\b(bien dong|so du|giao dich|luc|ngay|thong bao|quy khach|vua|thanh cong)\b/gi,' ');
+    rest = cleanMemoNote(rest.replace(/[•*]+/g,' '));
+    if(/[a-z]{3,}/i.test(rest) && rest.split(/\s+/).length>=2){ memoNote = rest; out.note = rest; }
+  }
   if(!out.note){ const ma = text.match(/Tài khoản\s*•*\s*(\d{3,})/i); if(ma) out.note = 'Tài khoản •••• '+ma[1]; }
   out.cat = guessCat((out.note||'')+' '+text, out.type||'out');
   /* Phân loại theo đối tác: dấu +/− quyết định thu/chi (đã xử lý ở trên).
@@ -674,7 +702,13 @@ function parseNotification(raw, pkg){
   /* Lương chỉ khi tiền VÀO và nội dung nói rõ lương; họ "Lương" trong tên người
      (vd LUONG THI NGOC HANH) không phải lương — tên người xử lý ở nhánh dưới. */
   if(!merchHit && out.type==='in' && /LUONG THANG|TRA LUONG|SALARY|LUONG T\d/.test(scanU)) merchHit = {cat:'salary', notePrefix:null};
-  if(merchHit){
+  /* Tiền VÀO từ Shopee/Affiliate/ShopeePay là thu nhập khác, không phải mua sắm
+     và không vào danh sách tên người (vd "Tiền riêng") — thắng mọi quy tắc dưới. */
+  const isShopeeIncome = out.type==='in' && /SHOPEE|AFFILIATE/.test(scanU);
+  if(isShopeeIncome){
+    out.cat = 'inother';
+    if(memoNote) out.note = cleanMemoNote(memoNote);
+  } else if(merchHit){
     out.cat = merchHit.cat;
     if(merchHit.notePrefix) out.note = merchHit.notePrefix + (memoNote ? ' · '+memoNote : '');
   } else if(learnedKwCat(norm)){
@@ -706,6 +740,8 @@ function parseNotification(raw, pkg){
       }
     }
   }
+  /* Có nội dung giao dịch thì ghi chú phải hiện nội dung, không chỉ số tài khoản */
+  if(memoNote && (!out.note || /^Tài khoản\s*•+\s*\d+$/.test(out.note))) out.note = cleanMemoNote(memoNote);
   return out;
 }
 const REWARD_RE = /tien lai|lai tiet kiem|lai suat|lai hang|lai thang|lai nam|thuong|hoan tien|tri an|tang qua|tang tien|khuyen mai|cashback|hoan phi|hoan lai|chi thuong/;
@@ -1804,6 +1840,27 @@ function migrateReview(){
   S.review = keep; save();
 }
 migrateReview();
+/* Sửa khoản tự ghi cũ còn lưu thông báo gốc: ghi chú chỉ có số tài khoản thì
+   đọc lại nội dung giao dịch; tiền vào Shopee/Affiliate lỡ vào danh sách tên
+   người/mua sắm/Khác thì đưa về Thu khác. Khoản bạn tự sửa tay thì giữ nguyên. */
+function repairAutoTxs(){
+  if(!S.txs) return;
+  let changed = false;
+  for(const t of S.txs){
+    if(!t.auto || !t.raw) continue;
+    const noteIsAccountOnly = !t.note || /^Tài khoản\s*•+\s*\d+$/.test(t.note) || /^Thông báo /.test(t.note);
+    const isShopeeIncome = t.type==='in' && /shopee|affiliate/i.test(stripVi((t.raw||'')+' '+(t.note||'')));
+    if(!noteIsAccountOnly && !isShopeeIncome) continue;
+    const p = parseNotification(t.raw, null);
+    if(p.ignored) continue;
+    if(noteIsAccountOnly && p.note && p.note!==t.note){ t.note = p.note; changed = true; }
+    if(isShopeeIncome && (String(t.cat).startsWith('list:') || t.cat==='shop' || t.cat==='other')){
+      t.cat = 'inother'; changed = true;
+    }
+  }
+  if(changed) save();
+}
+repairAutoTxs();
 applyTheme();
 render();
 if(!S.settings.seenGuide){ S.settings.seenGuide=true; save();
