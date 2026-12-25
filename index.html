@@ -862,10 +862,10 @@ const KEYWORD_CAT = [
   [/grab|be |xanh sm|taxi|xang|petrol|ve xe|gui xe/i,'move'],
   [/shopee|lazada|tiki|sendo|mua sam|order/i,'shop'],
   [/tien dien|evn|tien nuoc|internet|fpt|viettel|wifi|dien thoai/i,'bill'],
-  [/tien nha|thue nha|tien phong|chung cu/i,'home'],
+  [/tien nha\b|thue nha\b|tien phong|chung cu/i,'home'],
   [/thuoc|benh vien|phong kham|nha thuoc/i,'health'],
   [/hoc phi|sach|khoa hoc/i,'edu'],
-  [/luong|salary/i,'salary'],
+  [/luong thang|tien luong|nhan luong|salary/i,'salary'],
   [/mua hang|thanh toan don|khach hang|tiền hàng|bán hàng|khách/i,'biz']
 ];
 
@@ -881,12 +881,14 @@ const SAMPLES = [
   {bank:'Chuyển cho một người', pkg:'com.vib.myvib2', text:'VIB: TK 678901234 -10,000 VND 20/12/2026 10:00. SD: 1,247,038 VND. ND: CK DEN NGUYEN VAN A'},
   {bank:'Tiền lãi tiết kiệm', pkg:'com.vib.myvib2', text:'VIB: TK 678901234 +150,000 VND 20/12/2026 06:00. SD: 1,397,038 VND. ND: Lai tiet kiem thang 12'},
   {bank:'Hoàn tiền thẻ', pkg:'com.vib.myvib2', text:'VIB: TK 678901234 +50,000 VND 20/12/2026 07:00. SD: 1,447,038 VND. ND: Hoan tien the tin dung'},
-  {bank:'Mẫu lạ (vào Duyệt tay)', text:'Thong bao: Tai khoan cua quy khach vua co giao dich moi tai Circle K luc 19/12/2026 21:12. Vui long mo app ngan hang de kiem tra so tien.'}
+  {bank:'Mã đơn lạ (vào Duyệt tay)', pkg:'com.vib.myvib2', text:'VIB: TK 678901234 -250,000 VND 20/12/2026 08:00. SD: 1,197,038 VND. ND: DH12345678'},
+  {bank:'Quảng cáo 0đ (bỏ qua)', pkg:'com.vib.myvib2', text:'Tiền thuốc tháng này: 0đ Khám online 5 phút, thuốc giao đến tận nơi, không tốn đồng nào. Chủ động bảo vệ với bảo hiểm Sức khỏe 24/7'},
+  {bank:'Quảng cáo tặng tiền (bỏ qua)', pkg:'com.vpbankonline', text:'VPBank tặng ngay +380.000đ ưu đãi khi mở thẻ hôm nay. Đăng ký ngay để nhận quà tặng!'}
 ];
 
 /* ============ trạng thái ============ */
 const LS_KEY = 'sct_state_v1';
-const APP_BUILD = '2026-12-23-ghi-lich-tai-chinh-tien-ich';
+const APP_BUILD = '2026-12-25-sua-ghi-tu-dong-quang-cao';
 function uid(){ return Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4); }
 function todayISO(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function seedState(){
@@ -1076,7 +1078,7 @@ function speak(text){
 function speakTx(tx){
   const person = tx.customerName || (tx.counterparty ? String(tx.note||'').split(' · ')[0] : '');
   const isList = String(tx.cat).startsWith('list:');
-  const hasCat = tx.cat!=='other' && tx.cat!=='inother';
+  const hasCat = tx.cat!=='other' && tx.cat!=='inother' && !(tx.cat==='transfer' && person);
   let tail = '';
   if(isList) tail = ', '+catById(tx.cat).name.toLowerCase()+(person?', '+person:'');
   else if(person && !hasCat) tail = tx.type==='in' ? ' từ '+person : ' cho '+person;
@@ -1087,7 +1089,7 @@ function speakTx(tx){
 if('speechSynthesis' in window) speechSynthesis.getVoices();
 
 /* ============ phân tích thông báo ngân hàng ============ */
-function parseAmountStr(s){ return parseInt(String(s).replace(/[.,]/g,''),10)||0; }
+function parseAmountStr(s){ return parseInt(String(s).replace(/[.,\s]/g,''),10)||0; }
 function guessCat(text, type){
   const mapped = (typeof nameCatFor==='function') ? nameCatFor(text) : null;
   if(mapped) return mapped;
@@ -1104,58 +1106,132 @@ const BANK_BY_PKG = {'com.VCB':'Vietcombank','vn.com.techcombank.bb.app':'Techco
 function parseNotification(raw, pkg){
   const text = String(raw||'').trim();
   /* Khớp trên bản bỏ dấu + đổi ₫ thành d: thông báo thật viết "phát sinh -10,000 ₫",
-     "Số dư: 347,038 ₫" — bản cũ chỉ nhận VND/đ nên đọc ra 0đ và đẩy vào Duyệt tay. */
-  const norm = stripVi(text).replace(/₫/g,'d');
-  const out = {raw:text, amount:0, type:null, balance:null, note:'', cat:null, confident:false, ignored:false, bank:'Không rõ'};
+     "Số dư: 347,038 ₫". Dấu trừ dài và khoảng trắng không ngắt cũng chuẩn hóa luôn. */
+  const norm = stripVi(text).replace(/₫/g,'d').replace(/[−–—]/g,'-').replace(/＋/g,'+').replace(/ /g,' ');
+  const out = {raw:text, amount:0, type:null, balance:null, note:'', cat:null, confident:false,
+    ignored:false, needsReview:false, aiEligible:false, placeholderNote:false, promo:false, bank:'Không rõ'};
   if(pkg && BANK_BY_PKG[pkg]) out.bank = BANK_BY_PKG[pkg];
   const banks = [[/vcb|vietcombank/i,'Vietcombank'],[/techcombank|tcb/i,'Techcombank'],[/mbbank|\bmb\b/i,'MB Bank'],
     [/vpbank/i,'VPBank'],[/\bvib\b/i,'VIB'],[/\bacb\b/i,'ACB'],[/bidv/i,'BIDV'],[/agribank/i,'Agribank'],[/tpbank/i,'TPBank']];
   if(out.bank==='Không rõ'){ for(const [re,name] of banks){ if(re.test(norm)){ out.bank=name; break; } } }
-  const CUR = '(?:vnd|d)';
-  /* Giao dịch thật có dấu +/− kèm số tiền — bằng chứng chính */
-  let m = norm.match(new RegExp('([+-])\\s*([\\d][\\d.,]*)\\s*'+CUR+'\\b','i'));
-  if(!m) m = norm.match(/phat sinh\s*([+-])\s*([\d][\d.,]*)/i);
-  if(m){ out.type = m[1]==='+' ? 'in' : 'out'; out.amount = parseAmountStr(m[2]); out.confident = out.amount>0; }
-  /* Số dư: chỉ nhận khi giữa "số dư" và con số không có động từ giao dịch
-     (tránh bắt nhầm số tiền trong câu "số dư bị trừ -10,000..."), rồi che đúng
-     đoạn số dư đó trước khi tìm số tiền không dấu, để tin chỉ có số dư
-     không bị ghi thành giao dịch. */
-  const VERB_GAP = /tru|cong|phat sinh|giao dich|thanh toan|rut tien|nhan tien|chuyen khoan/;
-  let balSpan = null;
-  for(const cand of norm.matchAll(/so du([^0-9]{0,60})([\d][\d.,]*)/gi)){
-    if(!VERB_GAP.test(cand[1])){ out.balance = parseAmountStr(cand[2]); balSpan = [cand.index, cand.index+cand[0].length]; break; }
+  const AMT = '\\d{1,3}(?:[., ]\\d{3})+|\\d+';
+  const CUR = '(?:vnd|dong|d)';
+  /* Số dư: chỉ nhận con số đứng ngay sau "số dư/SD" (không bắt số tiền trong câu
+     "số dư bị trừ -10,000..."), và che đúng các đoạn số dư khi tìm số tiền giao dịch,
+     để số dư/hạn mức không bao giờ bị ghi thành giao dịch. */
+  const balSpans = [];
+  for(const cand of norm.matchAll(new RegExp('(?:so du|\\bsd|balance)(?:\\s*(?:hien tai|kha dung|cuoi ky|cuoi))?\\s*(?:la)?\\s*[:\\-]?\\s*([+-]?\\s*(?:'+AMT+')\\s*'+CUR+'?)','gi'))){
+    if(out.balance==null) out.balance = parseAmountStr(cand[1]);
+    balSpans.push([cand.index, cand.index+cand[0].length]);
   }
-  if(out.balance==null){ const msd = norm.match(/\bsd[:\s]*([\d][\d.,]*)/i); if(msd){ out.balance = parseAmountStr(msd[1]); balSpan = [msd.index, msd.index+msd[0].length]; } }
-  /* ND / nội dung là nội dung chuyển khoản: lấy làm ghi chú, cắt bỏ phần số dư phía sau */
+  const inBal = i => balSpans.some(([a,b])=>i>=a && i<b);
+  /* ND / nội dung là nội dung chuyển khoản: lấy làm ghi chú. Số tiền nằm trong
+     phần nội dung không phải biến động số dư nên không lấy làm số tiền giao dịch. */
+  const memoMatch = norm.match(/\b(?:nd|noi dung|dien giai)\s*[:\-]\s*/i);
+  const memoStart = memoMatch ? memoMatch.index : -1;
+  const head = memoStart>=0 ? norm.slice(0,memoStart) : norm;
   const mn = text.match(/\bND[:\s]+(.+)$/i) || norm.match(/noi dung[:\s]+(.+)$/i) || norm.match(/\bnd[:\s]+(.+)$/i);
   let memoNote = '';
   if(mn){ out.note = mn[1].split(/\bso du\b|số dư|\bsd[:\s]/i)[0].replace(/[.\s]+$/,'').trim(); memoNote = out.note; }
-  let moneyAmt = out.amount>0;
-  if(!out.confident){
-    const normNoBal = balSpan ? norm.slice(0,balSpan[0])+' '+norm.slice(balSpan[1]) : norm;
-    const m2 = normNoBal.match(new RegExp('([\\d][\\d.,]*)\\s*'+CUR+'\\b','i'));
-    if(m2){ out.amount = parseAmountStr(m2[1]);
-      out.type = /nhan|cong|ghi co|chuyen den|tien vao|hoan tien|thuong|tang tien|\+/i.test(norm) ? 'in' : 'out';
-      out.confident = out.amount>0; moneyAmt = out.amount>0; }
-    if(!out.note){ const ai = norm.search(new RegExp('[\\d][\\d.,]*\\s*'+CUR+'\\b','i'));
-      if(ai>=0){ const mc = norm.slice(ai).match(/\btai\s+(.+?)\s+luc\b/i); if(mc) out.note = mc[1].trim(); } }
-  }
-  /* Bộ lọc quảng cáo: giao dịch thật có dấu +/− kèm số tiền, hoặc số tiền kèm số dư,
-     hoặc động từ giao dịch kèm số tiền/số dư. Tin quảng cáo (điểm thưởng, ưu đãi,
-     voucher...) mà không có bằng chứng giao dịch thì bỏ qua lặng lẽ.
-     Điểm thưởng ("5,000 điểm") không phải tiền, không bao giờ tính là số tiền. */
-  const PROMO_RE = /diem thuong|nhan diem|tich diem|\bdiem\b|uu dai|ngay hoi|khuyen mai|voucher|giam gia|chi tieu hop le|qua tang|mien phi thuong nien|hoan tien[^.]{0,25}%|%\s*hoan tien|tra gop 0%|lai suat|mo the|dang ky ngay|ma giam|flash sale|san sale|nhan ngay|tang ngay|trung thuong|quay so|co hoi nhan|hotline|tong dai/i;
-  const TX_VERB_RE = /phat sinh|giao dich|chuyen khoan|nhan tien|rut tien|thanh toan|ghi co|ghi no|tru tien|cong tien|bien dong so du|chi tieu tai|mua hang tai|nap tien|gui tien|tra no|phi thuong nien|phi dich vu|lai tien gui|quet the/i;
-  const promo = PROMO_RE.test(norm);
-  const signedMoney = !!m && out.amount>0;
+  /* Bằng chứng giao dịch thật: có số dư, có số tài khoản/tail tài khoản,
+     hoặc cụm "phát sinh/biến động số dư/ghi có/ghi nợ". Tin quảng cáo của ngân
+     hàng (tặng +380.000đ, điểm thưởng, ưu đãi, 0đ...) thường không có các dấu
+     hiệu này nên bị bỏ qua hoàn toàn: không ghi sổ, không Duyệt tay, không loa. */
   const hasBalance = out.balance!=null;
-  const verbTx = TX_VERB_RE.test(norm);
-  const evidence = signedMoney || (moneyAmt && hasBalance) || (moneyAmt && verbTx && !promo) || (hasBalance && verbTx && !promo);
-  out.ignored = promo && !evidence;
-  if(out.ignored) out.confident = false;
+  const accountRef = /\btk\s*[:.]?\s*[\d•*x]{3,}|\btai khoan\s*(?:so\s*)?[:.]?\s*[•*\d]{2,}/i.test(norm);
+  const txPhrase = /phat sinh|bien dong so du|ghi co|ghi no/i.test(norm);
+  const strong = hasBalance || accountRef || txPhrase;
+  const PROMO_RE = /diem thuong|nhan diem|tich diem|\bdiem\b|\bxu\b|uu dai|ngay hoi|khuyen mai|voucher|giam gia|\bdeal\b|flash sale|san sale|qua tang|tang den|tang ngay|duoc tang|nhan ngay|nhan\s*\+|tang\s*\+|mien phi|hoan tien[^.]{0,25}%|%\s*hoan tien|tra gop|lai suat|mo the|dang ky|ma giam|trung thuong|quay so|co hoi nhan|hotline|tong dai|chi tu\s*\d|chi\s*\d+\s*k\b|\b0\s*d\b|khong ton dong|bao hiem|ve may bay|phong khach san|mua sam ngay|hom nay tren/i;
+  const promo = PROMO_RE.test(head);
+  out.promo = promo;
+  /* Số tiền giao dịch chỉ lấy từ phần biến động có dấu +/− kèm tiền tệ
+     (hoặc "phát sinh/GD +/− số"), nằm ngoài đoạn số dư và ngoài nội dung ND.
+     Điểm thưởng, hạn mức, số tài khoản, số trong quảng cáo không được tính. */
+  const signed = [];
+  for(const cand of norm.matchAll(new RegExp('([+-])\\s*('+AMT+')\\s*'+CUR+'\\b','gi'))){
+    signed.push({sign:cand[1], amount:parseAmountStr(cand[2]), index:cand.index});
+  }
+  for(const cand of norm.matchAll(new RegExp('(?:phat sinh|gd|giao dich|bien dong)\\s*[:\\-]?\\s*([+-])\\s*('+AMT+')\\b','gi'))){
+    const amt = parseAmountStr(cand[2]);
+    if(!signed.some(s=>s.amount===amt && Math.abs(s.index-cand.index)<40))
+      signed.push({sign:cand[1], amount:amt, index:cand.index});
+  }
+  signed.sort((a,b)=>a.index-b.index);
+  const validSigned = signed.filter(s=>s.amount>0 && !inBal(s.index) && (memoStart<0 || s.index<memoStart));
+  if(validSigned.length){
+    if(promo && !strong){ out.ignored = true; }
+    else{
+      const s = validSigned[0];
+      out.type = s.sign==='+' ? 'in' : 'out';
+      out.amount = s.amount;
+      out.confident = true;
+    }
+  }
+  /* Không có dấu +/−: chỉ ghi khi động từ giao dịch đứng cạnh số tiền kèm tiền tệ
+     và có thêm bằng chứng (số dư/tài khoản, "thành công", hoặc thông báo từ app
+     ngân hàng). Bao phủ chuyển tiền đi VPBank/VIB, rút ATM, thanh toán, thu phí,
+     ghi có/nhận tiền và ảnh chụp màn hình chuyển khoản ("Thành công 190 000 đ"). */
+  if(!out.confident && !out.ignored){
+    const pkgKnown = !!(pkg && BANK_BY_PKG[pkg]);
+    const thanhCong = /thanh cong/i.test(norm);
+    const verbEvidence = strong || thanhCong || pkgKnown;
+    const OUT_PATTERNS = [
+      new RegExp('(?:ban|quy khach|tk|tai khoan)[^0-9+]{0,40}?(?:da\\s+)?(?:chuyen khoan|chuyen tien|chuyen)\\b[^0-9+]{0,60}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:chuyen khoan|chuyen tien|chuyen)\\s+(?:den|toi|cho)\\b[^0-9+]{0,60}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:chuyen khoan|chuyen tien)\\s+thanh cong[^0-9+]{0,40}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:da\\s+)?(?:chuyen khoan|chuyen tien|chuyen)\\s+(?:so tien\\s*)?('+AMT+')\\s*'+CUR+'\\b[^.]{0,60}?(?:den|toi|cho)\\b','i'),
+      new RegExp('da\\s+(?:chuyen khoan|chuyen tien|chuyen)\\s+(?:so tien\\s*)?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:rut tien|rut)\\b[^0-9+]{0,50}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:thanh toan|chi tieu|mua hang|quet the|tra no|dong tien|nop tien)\\b[^0-9+]{0,60}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:ghi no|bi tru|tru)\\b[^0-9+]{0,40}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:thu phi|phi dich vu|phi thuong nien|phi quan ly|phi sms)\\b[^0-9+]{0,50}?('+AMT+')\\s*'+CUR+'\\b','i')
+    ];
+    const IN_PATTERNS = [
+      new RegExp('(?:shopeepay|momo|zalopay)[^0-9+]{0,40}?(?:chuyen tien|chuyen khoan|chuyen)\\b[^0-9+]{0,60}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:chuyen tien|chuyen khoan)\\s+(?:den|toi|cho)\\s+(?:ban|quy khach|tai khoan cua ban|tk cua ban)\\b[^0-9+]{0,50}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:nhan duoc|nhan tien|duoc nhan|nhan)\\b[^0-9+]{0,60}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:ghi co|duoc cong|cong|tien vao|hoan tien|hoan phi)\\b[^0-9+]{0,50}?('+AMT+')\\s*'+CUR+'\\b','i'),
+      new RegExp('(?:lai tk|lai tiet kiem|tien lai)\\b[^0-9+]{0,40}?('+AMT+')\\s*'+CUR+'\\b','i')
+    ];
+    const findVerb = patterns=>{
+      for(const re of patterns){
+        const m = head.match(re);
+        if(m && parseAmountStr(m[1])>0 && !inBal(m.index)) return parseAmountStr(m[1]);
+      }
+      return 0;
+    };
+    let verbAmt = 0, verbType = null;
+    const outAmt = findVerb(OUT_PATTERNS);
+    const inAmt = findVerb(IN_PATTERNS);
+    if(inAmt && /den ban|toi ban|cho ban|vao tai khoan|nhan duoc|nhan tien|shopeepay|momo|zalopay/i.test(head)){ verbAmt = inAmt; verbType = 'in'; }
+    else if(outAmt && (!inAmt || outAmt>=inAmt)){ verbAmt = outAmt; verbType = 'out'; }
+    else if(inAmt){ verbAmt = inAmt; verbType = 'in'; }
+    if(!verbAmt && thanhCong && !promo){
+      /* Ảnh chụp chuyển khoản: số tiền đứng trước, "chuyển tiền nhanh" đứng sau */
+      const m = norm.match(new RegExp('('+AMT+')\\s*'+CUR+'\\b[\\s\\S]{0,160}?(?:chuyen tien nhanh|chuyen khoan nhanh|hinh thuc\\s*[:\\-]?\\s*chuyen)','i'));
+      if(m && parseAmountStr(m[1])>0 && !inBal(m.index)){ verbAmt = parseAmountStr(m[1]); verbType = 'out'; }
+    }
+    if(verbAmt && verbEvidence && !(promo && !strong)){
+      out.amount = verbAmt; out.type = verbType; out.confident = true;
+    } else if(strong && !promo){
+      /* Có số tiền + số dư/tài khoản nhưng chưa rõ thu hay chi: khoản thật,
+         đưa vào Duyệt tay (hoặc nhờ AI nếu chị đã bật), không bỏ mất. */
+      for(const cand of head.matchAll(new RegExp('('+AMT+')\\s*'+CUR+'\\b','gi'))){
+        const amt = parseAmountStr(cand[1]);
+        if(amt>0 && !inBal(cand.index)){ out.amount = amt; break; }
+      }
+      if(out.amount>0 && (txPhrase || /giao dich|bien dong/i.test(head))){
+        out.type = 'out'; out.needsReview = true; out.aiEligible = true;
+      } else out.ignored = true;
+    } else {
+      /* Quảng cáo, khoản 0đ, tin không có biến động số dư thật: bỏ qua hẳn */
+      out.ignored = true;
+    }
+  }
+  if(out.ignored){ out.confident = false; out.needsReview = false; out.amount = 0; out.type = null; }
   if(!out.note){
     const tail = text.match(/••+\s*(\d{3,})/);
-    if(tail) out.note = (out.bank!=='Không rõ' ? out.bank+' · ' : '') + 'Tài khoản •••• '+tail[1];
+    if(tail){ out.note = (out.bank!=='Không rõ' ? out.bank+' · ' : '') + 'Tài khoản •••• '+tail[1]; out.placeholderNote = true; }
   }
   out.cat = guessCat((out.note||'')+' '+text, out.type||'out');
   /* Phân loại theo đối tác: dấu +/− quyết định thu/chi (đã xử lý ở trên).
@@ -1165,6 +1241,7 @@ function parseNotification(raw, pkg){
      một lần, bạn chọn danh mục xong app nhớ theo đầu mã cho lần sau. */
   const scanU = stripVi((memoNote||'')+' '+text).toUpperCase();
   const MERCHANTS = [
+    [/SHOPEEPAY/, 'transfer', null],
     [/GRAB\*?\s*FOOD|SHOPEEFOOD|SHOPEE FOOD|BAEMIN/, 'food', null],
     [/\bGRAB\b|GRAB BIKE|GRAB CAR|XANH SM|BE TAXI/, 'move', null],
     [/SHOPEE|\bSPX|LAZADA|TIKI|SENDO|\bGHN\b|GHTK/, 'shop', null],
@@ -1175,7 +1252,7 @@ function parseNotification(raw, pkg){
   ];
   let merchHit = null;
   for(const [re,cat,notePrefix] of MERCHANTS){ if(re.test(scanU)){ merchHit = {cat, notePrefix}; break; } }
-  if(!merchHit && (out.type==='in' || !out.type) && /\bLUONG\b|SALARY/.test(scanU)) merchHit = {cat:'salary', notePrefix:null};
+  if(!merchHit && (out.type==='in' || !out.type) && /LUONG THANG|TIEN LUONG|SALARY/.test(scanU)) merchHit = {cat:'salary', notePrefix:null};
   const nameMapped = nameCatFor((memoNote||'')+' '+text);
   if(nameMapped){
     out.cat = nameMapped;
@@ -1186,33 +1263,37 @@ function parseNotification(raw, pkg){
   } else if(learnedKwCat(norm)){
     /* Quy tắc từ khóa bạn đã dạy khi tự lụm khoản trong mục Khác */
     out.cat = learnedKwCat(norm);
-  } else if(out.type==='in' && evidence && REWARD_RE.test(norm.toLowerCase())){
+  } else if(out.type==='in' && (out.confident || out.needsReview) && REWARD_RE.test(norm.toLowerCase())){
     /* Tiền thưởng có tiền thật vào tài khoản (lãi, hoàn tiền, tri ân...) thì vào
        mục Tiền khuyến mãi. Tin quảng cáo không có tiền thật đã bị lọc ở trên. */
     out.cat = 'promo';
   } else {
+    if(out.type==='out' && out.cat==='other' && /chuyen tien|chuyen khoan|ck den|rut tien|atm/i.test(norm)) out.cat = 'transfer';
     /* Tên người: mặc định vào mục Khác, không tự tạo thư mục cho từng tên
        (tài khoản bán hàng có thể có hàng trăm tên). Tên được lưu kèm khoản để
        bạn tự lọc trong mục Khác và đưa vào danh sách theo dõi riêng; tên đã
        được theo dõi thì khoản mới tự vào danh sách đó. */
-    const person = (out.cat==='other' || out.cat==='inother') ? extractPerson(memoNote, norm) : null;
+    const person = (out.cat==='other' || out.cat==='inother' || out.cat==='transfer') ? extractPerson(memoNote, norm, out.type) : null;
     if(person){
       out.counterparty = person.key;
       out.customerName = person.display;
       const tr = S.tracked && S.tracked[person.key];
-      out.cat = tr ? 'list:'+tr.list : 'other';
+      if(tr) out.cat = 'list:'+tr.list;
+      else if(out.cat!=='transfer') out.cat = 'other';
       const extra = memoExtraWords(memoNote, person.key);
-      out.note = person.display + (extra ? ' · '+extra : '');
+      out.note = person.display + (extra && extra.split(/\s+/).length<=6 ? ' · '+extra : '');
+      out.placeholderNote = false;
     } else if(memoNote){
       const codeKey = extractOrderPrefix(memoNote);
       if(codeKey){
         out.counterparty = codeKey;
         const learnedCat = (S.learnedName && S.learnedName[codeKey]) || learnedNameContains(memoNote);
         if(learnedCat){ out.cat = learnedCat; }
-        else { out.needsReview = true; out.confident = false; }
+        else if(out.amount>0){ out.needsReview = true; out.confident = false; }
       }
     }
   }
+  if(!out.note) out.placeholderNote = true;
   return out;
 }
 const REWARD_RE = /tien lai|lai tiet kiem|lai suat|lai hang|lai thang|lai nam|thuong|hoan tien|tri an|tang qua|tang tien|khuyen mai|cashback|hoan phi|hoan lai|chi thuong/;
@@ -1237,7 +1318,7 @@ function pullByKeyword(keyword, targetCat){
   return n;
 }
 function normNameKey(s){ return stripVi(String(s||'')).toUpperCase().replace(/[^A-Z ]/g,' ').replace(/\s+/g,' ').trim(); }
-const NAME_FILLER = new Set(['CK','CHUYEN','KHOAN','TIEN','THANH','TOAN','TT','GD','NHAN','GUI','TU','DEN','ND','NOI','DUNG','CHO','CUA','VA','SO','DU','THANG','NAM','MUA','HANG','BAN','TRA','NO','VAY','MUON','HO','GIUP','CAM','ON','KHACH']);
+const NAME_FILLER = new Set(['CK','CHUYEN','KHOAN','TIEN','THANH','TOAN','TT','GD','NHAN','GUI','TU','DEN','ND','NOI','DUNG','CHO','CUA','VA','SO','DU','THANG','NAM','MUA','HANG','BAN','TRA','NO','VAY','MUON','HO','GIUP','CAM','ON','KHACH','LUC','NGAY','THOI','GIAN','HINH','THUC','MA','SOAT','THAM','CHIEU','CONG','NHANH','TAI','NGAN','VAO','RA','ATM','SD','TK','QUY','DA','DUOC','PHAT','SINH','BIEN','DONG','NGUOI','TOI','VOI','LAI','PHI','VND','DONG']);
 function extractNameKey(memo){
   const toks = normNameKey(memo).split(' ').filter(t=>t && !NAME_FILLER.has(t));
   if(toks.length>=2 && toks.every(t=>/^[A-Z]+$/.test(t)) && toks.join('').length>=4) return toks.join(' ');
@@ -1253,18 +1334,21 @@ function displayNameFrom(memo, key){
   if(picked.length>=2) return picked.map(w=>w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()).join(' ');
   return titleCaseName(key);
 }
-function extractPerson(memoNote, norm){
-  let key = memoNote ? extractNameKey(memoNote) : null;
-  let src = memoNote||'';
-  if(!key){
-    const pats = [/\b(?:ck den|chuyen den|ct tu|ck tu|tu|den)\s+([a-z][a-z ]{2,40})/i, /([a-z][a-z ]{2,40}?)\s+ck\b/i];
-    for(const re of pats){
-      const m = norm.match(re);
-      if(m){ const k = extractNameKey(m[1]); if(k){ key = k; src = m[1]; break; } }
-    }
+function extractPerson(memoNote, norm, type){
+  /* Ưu tiên tên người nhận (chi) / người chuyển (thu) ghi rõ trong thông báo,
+     tránh lấy nhầm tên chủ tài khoản trong nội dung "X chuyen tien". */
+  const pats = type==='out'
+    ? [/\bnguoi nhan\s*[:\-]?\s*([a-z][a-z ]{2,40})/i, /\b(?:ck den|chuyen den|den|toi)\s+([a-z][a-z ]{2,40})/i]
+    : [/\bnguoi chuyen\s*[:\-]?\s*([a-z][a-z ]{2,40})/i, /\b(?:ct tu|ck tu|tu)\s+([a-z][a-z ]{2,40})/i];
+  for(const re of pats){
+    const m = norm.match(re);
+    if(m){ const k = extractNameKey(m[1]); if(k) return {key:k, display: displayNameFrom(m[1], k)}; }
   }
-  if(!key) return null;
-  return {key, display: displayNameFrom(src, key)};
+  const key = memoNote ? extractNameKey(memoNote) : null;
+  if(key) return {key, display: displayNameFrom(memoNote, key)};
+  const m2 = norm.match(/([a-z][a-z ]{2,40}?)\s+ck\b/i);
+  if(m2){ const k = extractNameKey(m2[1]); if(k) return {key:k, display: displayNameFrom(m2[1], k)}; }
+  return null;
 }
 function memoExtraWords(memo, key){
   if(!memo) return '';
@@ -1339,7 +1423,18 @@ async function aiParse(raw){
 }
 
 /* ============ ghi giao dịch ============ */
+function duplicateAutoTx(raw){
+  if(!raw) return null;
+  const k = normKw(raw);
+  return S.txs.find(t=>t.auto && t.raw && normKw(t.raw)===k) || null;
+}
 function addTx(tx, opts){
+  /* Cùng một thông báo bị gửi lại (app ngân hàng cập nhật tin, cầu nối gọi hai
+     lần...) thì chỉ ghi một lần, không phát loa lại. */
+  if(tx.auto && tx.raw){
+    const dup = duplicateAutoTx(tx.raw);
+    if(dup) return dup;
+  }
   tx.id = tx.id||uid(); tx.exclude = !!tx.exclude; tx.auto = !!tx.auto;
   if(!tx.cat || tx.cat==='other' || tx.cat==='inother'){
     const mapped = nameCatFor((tx.note||'')+' '+(tx.customerName||''));
@@ -1379,13 +1474,18 @@ async function ingestNotification(raw, pkg){
   let resEl = document.getElementById('parseResult');
   const refreshRes=()=>{ resEl=document.getElementById('parseResult'); const nt=document.getElementById('notifText'); if(nt && !nt.value) nt.value=raw; };
   if(p.ignored){
-    /* Tin quảng cáo ngân hàng: bỏ qua lặng lẽ — không ghi sổ, không Duyệt tay, không loa */
-    if(resEl){ resEl.className='parse-result ok'; resEl.innerHTML='ℹ️ Đây là tin quảng cáo của ngân hàng nên app đã bỏ qua, không ghi vào sổ.'; }
+    /* Quảng cáo / khoản 0đ / tin không có biến động số dư thật: bỏ qua lặng lẽ
+       — không ghi sổ, không vào khoản cần xem lại, không phát loa. */
+    if(resEl){ resEl.className='parse-result ok'; resEl.innerHTML='ℹ️ Thông báo này không có biến động số dư thật (quảng cáo hoặc 0đ) nên app đã bỏ qua, không ghi vào sổ.'; }
+    return null;
+  }
+  if(duplicateAutoTx(p.raw) || (S.review||[]).some(r=>r.raw && normKw(r.raw)===normKw(p.raw))){
+    if(resEl){ resEl.className='parse-result ok'; resEl.innerHTML='ℹ️ Thông báo này đã được ghi rồi nên app bỏ qua bản trùng, không ghi thêm.'; }
     return null;
   }
   if(p.confident){
     const tx = addTx({type:p.type, amount:p.amount, cat:p.cat, wallet:walletForBank(p.bank),
-      note:p.note||('Thông báo '+p.bank), counterparty:p.counterparty||null, customerName:p.customerName||null, raw:p.raw, date:new Date().toISOString(), auto:true});
+      note:p.note||('Thông báo '+p.bank), placeholder:!!p.placeholderNote || !p.note, counterparty:p.counterparty||null, customerName:p.customerName||null, raw:p.raw, date:new Date().toISOString(), auto:true});
     refreshRes();
     if(resEl){ resEl.className='parse-result ok';
       const catLabel = (tx.cat==='other'||tx.cat==='inother') ? tx.note : (String(tx.cat).startsWith('list:') ? catById(tx.cat).name+' · '+tx.note : catById(tx.cat).name);
@@ -1396,11 +1496,13 @@ async function ingestNotification(raw, pkg){
     toast('Đã ghi '+fmt(tx.amount));
     return tx;
   }
-  if(!p.needsReview && S.settings.aiOn && S.settings.aiKey.trim()){
+  if(p.aiEligible && S.settings.aiOn && S.settings.aiKey.trim()){
     if(resEl){ resEl.className='parse-result warn'; resEl.innerHTML='⏳ Thông báo này hơi lạ — đang nhờ AI đọc giúp bằng khóa của bạn…'; }
     try{
       const a = await aiParse(raw);
-      if(a){
+      /* AI chỉ được chốt thu/chi cho số tiền thật đã thấy trong thông báo,
+         không được tự lấy số trong quảng cáo/điểm thưởng/số dư. */
+      if(a && a.amount===p.amount){
         const tx = addTx({type:a.type, amount:a.amount, cat:a.cat, wallet:walletForBank(p.bank),
           note:a.note||'AI đọc thông báo', raw:p.raw, date:new Date().toISOString(), auto:true});
         refreshRes();
@@ -1413,6 +1515,7 @@ async function ingestNotification(raw, pkg){
       if(resEl){ resEl.className='parse-result warn'; resEl.innerHTML='⚠️ AI không đọc được ('+esc(e.message)+'). Đã chuyển vào Duyệt tay.'; }
     }
   }
+  if(!(p.amount>0)) return null;
   S.review.unshift({id:uid(), raw:p.raw, amount:p.amount, type:p.type||'out', cat:p.cat, note:p.note||'', bank:p.bank, counterparty:p.counterparty||null, customerName:p.customerName||null, at:new Date().toISOString()});
   save(); render(); refreshRes();
   if(resEl && !resEl.innerHTML){ resEl.className='parse-result warn';
@@ -1422,19 +1525,53 @@ async function ingestNotification(raw, pkg){
   speak('Có một giao dịch mới cần bạn duyệt trong sổ.');
   return null;
 }
-/* Dọn Duyệt tay khi mở app: tin quảng cáo kẹt cũ thì bỏ hẳn; khoản bản cũ đọc
-   không ra (vd 0đ) mà bản mới đọc chắc thì tự ghi luôn, khỏi bắt bạn bấm xác nhận. */
+/* Dọn sổ khi mở app sau bản sửa: khoản tự ghi từ tin quảng cáo (số tiền lấy
+   trong ưu đãi/điểm thưởng) và bản trùng cùng một thông báo thì bỏ; khoản chị
+   đã sửa tay/xác nhận, ảnh quét và danh mục riêng thì giữ nguyên. */
+function cleanLedger(){
+  let removed = 0;
+  const seen = new Set();
+  S.txs = S.txs.filter(t=>{
+    if(t.auto && t.raw){
+      const k = normKw(t.raw);
+      if(seen.has(k)){ removed++; return false; }
+      seen.add(k);
+      if(!(t.amount>0)){ removed++; return false; }
+      if(!t.edited && !t.confirmed && !t.img
+        && !String(t.cat).startsWith('custom:') && !String(t.cat).startsWith('list:')){
+        const p = parseNotification(t.raw, null);
+        if(p.ignored && p.promo){ removed++; return false; }
+      }
+    }
+    return true;
+  });
+  if(removed) save();
+  return removed;
+}
+/* Dọn khoản cần xem lại khi mở app: quảng cáo/0đ kẹt cũ thì bỏ hẳn; khoản thật
+   bản cũ đọc không ra mà bản mới đọc chắc thì tự ghi luôn, khỏi bắt bấm xác nhận;
+   chỉ giữ lại khoản giao dịch thật còn chưa chắc danh mục/thu-chi. */
 function migrateReview(){
   if(!S.review || !S.review.length) return [];
   const done = [];
   let dropped = false;
+  const seen = new Set();
   S.review = S.review.filter(r=>{
     const p = parseNotification(r.raw, null);
-    if(p.ignored){ dropped = true; return false; }
-    if(!p.confident) return true;
+    if(p.ignored || !(p.amount>0)){ dropped = true; return false; }
+    const k = normKw(r.raw||'');
+    if(seen.has(k) || duplicateAutoTx(r.raw)){ dropped = true; return false; }
+    seen.add(k);
+    if(!p.confident){
+      r.amount = p.amount; r.type = p.type||r.type||'out'; r.cat = p.cat;
+      if(p.note) r.note = p.note;
+      if(p.bank!=='Không rõ') r.bank = p.bank;
+      return true;
+    }
     const tx = {id:uid(), type:p.type, amount:p.amount, cat:p.cat,
       wallet:walletForBank(p.bank!=='Không rõ'?p.bank:r.bank),
-      note:p.note||r.note||('Thông báo '+(p.bank!=='Không rõ'?p.bank:r.bank)), counterparty:p.counterparty||r.counterparty||null, customerName:p.customerName||r.customerName||null, raw:r.raw||p.raw||'',
+      note:p.note||r.note||('Thông báo '+(p.bank!=='Không rõ'?p.bank:r.bank)), placeholder:!!p.placeholderNote,
+      counterparty:p.counterparty||r.counterparty||null, customerName:p.customerName||r.customerName||null, raw:r.raw||p.raw||'',
       date:r.at||new Date().toISOString(), auto:true, exclude:false};
     S.txs.push(tx); done.push(tx);
     return false;
@@ -1974,7 +2111,7 @@ function renderSettingsTab(){
     + '<div class="guide-step"><span class="guide-num">4</span><span class="tx-main"><span class="tx-cat">Theo dõi riêng tiền của một người</span><span class="tx-note">Tiền chuyển khoản với một người mặc định nằm trong mục Khác. Muốn theo dõi riêng ai, bạn bấm "Lọc tên" ở tab Ghi, tick chọn tên đó rồi tạo danh sách như Tiền người thân hay Tiền khách. Khoản cũ và khoản mới của người đó sẽ vào danh sách để xem đã nhận, đã chi bao nhiêu. Tiền lãi, tiền thưởng, hoàn tiền của ngân hàng hay công ty sẽ tự vào mục Tiền khuyến mãi; khoản lạ còn nằm trong Khác thì bạn lọc theo từ khóa trong màn hình Lọc tên để đưa sang mục đúng, app sẽ nhớ từ khóa đó cho lần sau.</span></span></div>'
     + '<div class="guide-step"><span class="guide-num">5</span><span class="tx-main"><span class="tx-cat">Bật loa để nghe đọc số tiền</span><span class="tx-note">Khi có tiền vào hoặc ra, app đọc to số tiền như loa báo tiền ở quầy thu ngân. Bật loa điện thoại rồi bấm "Nghe thử loa" ở dưới.</span></span></div>'
     + '<div class="guide-step"><span class="guide-num">6</span><span class="tx-main"><span class="tx-cat">Nhờ trợ lý AI làm giúp</span><span class="tx-note">Bấm nút trợ lý AI ở góc phải đầu trang. Bạn có thể nói hoặc gõ: "chi 50 nghìn ăn sáng", "tháng này chi bao nhiêu?", "đánh giá chi tiêu của tôi". Muốn trợ lý thông minh hơn, hãy gắn khóa AI miễn phí của bạn ở mục Trợ lý AI bên dưới.</span></span></div>'
-    + '<div class="guide-step"><span class="guide-num">7</span><span class="tx-main"><span class="tx-cat">Năm tab: Ghi, Lịch, Báo cáo, Tài chính, Tiện ích</span><span class="tx-note">Tab Ghi có ghi nhanh bằng chữ và giọng nói, nút Quét để chụp hóa đơn hoặc màn hình chuyển khoản. Tab Lịch xem âm lịch và thu chi từng ngày. Tab Báo cáo xem theo tháng, năm hoặc toàn bộ kèm biểu đồ tròn. Tab Tài chính gồm ví ngân hàng, ống heo tiết kiệm, vàng và ngoại tệ, sổ nợ và ngân sách. Tab Tiện ích có sổ chung, bạn bè, nhắc đóng tiền, đi chợ, đi siêu thị, chia tiền, chia tiền đi chơi, quỹ nhóm và tài khoản nhận tiền. Khi có từ 3 khoản cùng tên hoặc cùng nội dung, app sẽ gợi ý chị tạo danh mục riêng cho nhóm đó, khoản cùng tên sau này tự vào danh mục riêng luôn.</span></span></div>'
+    + '<div class="guide-step"><span class="guide-num">7</span><span class="tx-main"><span class="tx-cat">Năm tab: Ghi, Lịch, Báo cáo, Tài chính, Tiện ích</span><span class="tx-note">Tab Ghi có ghi nhanh bằng chữ và giọng nói, nút Quét để chụp hóa đơn hoặc màn hình chuyển khoản. Tab Lịch xem âm lịch và thu chi từng ngày. Tab Báo cáo xem theo tháng, năm hoặc toàn bộ kèm biểu đồ tròn. Tab Tài chính gồm ví ngân hàng, ống heo tiết kiệm, vàng và ngoại tệ, sổ nợ và ngân sách. Tab Tiện ích có sổ chung, bạn bè, nhắc đóng tiền, đi chợ, đi siêu thị, chia tiền, chia tiền đi chơi, quỹ nhóm và tài khoản nhận tiền. Khi có từ 3 khoản chi cùng một nội dung thật, app sẽ gợi ý chị tạo danh mục riêng cho nhóm đó; app không gợi ý theo tên ngân hàng, tài khoản hay tên người chuyển.</span></span></div>'
     + '</div>';
   h += '<div class="sec-head"><h2>Thử nhận thông báo ngân hàng</h2><span class="hint">Bấm mẫu là thấy ngay</span></div>';
   h += '<div class="card"><div style="font-size:13.5px;line-height:1.55;color:var(--ink);opacity:.85">Bấm một mẫu ngân hàng bên dưới, app sẽ tự đọc số tiền, ghi vào sổ và phát loa. Hoặc dán thông báo thật của bạn vào ô trống rồi bấm nút xanh.</div>'
@@ -1985,7 +2122,7 @@ function renderSettingsTab(){
     + '<div class="sample-btns">' + SAMPLES.map((s,i)=>'<button data-sample="'+i+'">'+esc(s.bank)+'</button>').join('') + '</div>'
     + '<div class="parse-result" id="parseResult"></div></div>';
   h += '<div class="sec-head"><h2>Duyệt tay</h2><span class="hint">'+S.review.length+' khoản đang chờ bạn xem</span></div>';
-  if(!S.review.length) h += '<div class="card empty"><span class="big">✅</span>Không có khoản nào chờ duyệt.<br>Thông báo nào app chưa đọc chắc sẽ nằm ở đây để bạn xem lại.</div>';
+  if(!S.review.length) h += '<div class="card empty"><span class="big">✅</span>Không có khoản nào chờ duyệt.<br>Chỉ khoản giao dịch thật app chưa chắc danh mục mới nằm ở đây. Quảng cáo và khoản 0đ app tự bỏ qua.</div>';
   else{
     h += '<div class="card">' + S.review.map(r=>{
       const c = catById(r.cat);
@@ -2058,7 +2195,7 @@ function renderSettingsTab(){
   main.querySelectorAll('[data-rv-ok]').forEach(b=>b.onclick=()=>{
     const r = S.review.find(x=>x.id===b.dataset.rvOk); if(!r) return;
     S.review = S.review.filter(x=>x.id!==r.id);
-    const tx = addTx({type:r.type, amount:r.amount, cat:r.cat, wallet:walletForBank(r.bank), note:r.note||('Thông báo '+r.bank), counterparty:r.counterparty||null, customerName:r.customerName||null, raw:r.raw||'', date:new Date().toISOString(), auto:true});
+    const tx = addTx({type:r.type, amount:r.amount, cat:r.cat, wallet:walletForBank(r.bank), note:r.note||('Thông báo '+r.bank), counterparty:r.counterparty||null, customerName:r.customerName||null, raw:r.raw||'', date:new Date().toISOString(), auto:true, confirmed:true});
     learnFrom(r); toast('Đã ghi '+fmt(tx.amount));
   });
   main.querySelectorAll('[data-rv-edit]').forEach(b=>b.onclick=()=>{
@@ -2192,6 +2329,7 @@ function openTxForm(tx, reviewId){
       const data = {type:F.type, amount, cat:F.cat, wallet:document.getElementById('fWallet').value,
         note:document.getElementById('fNote').value.trim(), date:nd.toISOString(),
         exclude:document.getElementById('fExcl').checked, auto:!!F.auto, recipient,
+        edited: (!isNew && !reviewId) ? true : !!F.edited, confirmed: reviewId ? true : !!F.confirmed,
         customerName: recipient.name || F.customerName || null, img: F.img || null};
       if(reviewId){
         const r = S.review.find(x=>x.id===reviewId);
@@ -2624,11 +2762,34 @@ function solarToLunar(dd,mm,yy){
 
 /* ============ khoản cùng tên -> danh mục riêng ============ */
 const REPEAT_GENERIC = new Set(['thong bao','chuyen khoan','khac','thu khac','tien mat','giao dich','thanh toan','ck','nd']);
+/* Chỉ gợi ý tạo danh mục riêng khi cùng một nội dung chi tiêu thật lặp lại.
+   Không gom theo tên ngân hàng, tài khoản, ghi chú mặc định của thông báo
+   ("Thông báo Không rõ", "VIB · Tài khoản •••• 0986") hay tên người chuyển/nhận. */
+const REPEAT_BLOCK_TOKENS = new Set(['vib','vpbank','vietcombank','vcb','techcombank','tcb','mb','mbbank','acb','bidv','agribank','tpbank','shopeepay','momo','zalopay','vnpay','ngan','hang','tai','khoan','thong','bao','khong','ro','so','du','bien','dong','giao','dich','chuyen','tien','nhan','ck','nd','atm','rut','thanh','toan','phi','lai','tk','vi','khac','thu','mat','quy','khach','ban','nguoi','gui','den','cho','cua','va','la','da','duoc','phat','sinh','ghi','co','no','cong','tru','vao','ra']);
+function repeatContentOf(tx){
+  let raw = String(tx.note||'').trim();
+  const person = tx.customerName || (tx.recipient && tx.recipient.name) || tx.counterparty || '';
+  if(person){
+    const pn = normKw(person), rn = normKw(raw);
+    if(rn===pn) return '';
+    if(rn.startsWith(pn+' ')) raw = raw.slice(raw.toLowerCase().indexOf('·')>=0 ? raw.indexOf('·')+1 : person.length).trim();
+  }
+  return raw;
+}
 function repeatKeyOf(tx){
-  let raw = tx.customerName || (tx.recipient && tx.recipient.name) || tx.note || '';
+  if(tx.type!=='out' || tx.placeholder) return null;
+  const raw = repeatContentOf(tx);
   let key = normKw(raw).replace(/\b\d[\d.,]*\b/g,' ').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
-  if(key.length<3 || REPEAT_GENERIC.has(key)) return null;
+  if(key.length<3 || REPEAT_GENERIC.has(key) || key.startsWith('vi dien tu')) return null;
   if(/^[a-z0-9]{2,}\d/.test(key.replace(/ /g,''))) return null;
+  const contentToks = key.split(' ').filter(t=>t && !REPEAT_BLOCK_TOKENS.has(t) && !/^\d+$/.test(t));
+  if(!contentToks.length || contentToks.join('').length<3) return null;
+  /* Ghi chú tự ghi toàn chữ hoa 2–5 tiếng trong mục Khác/Chuyển khoản thường
+     là tên người trong nội dung chuyển khoản, không gợi ý danh mục theo tên. */
+  if(tx.auto && (tx.cat==='other' || tx.cat==='transfer')){
+    const toks = key.split(' ');
+    if(toks.length>=2 && toks.length<=5 && raw===raw.toUpperCase() && /[A-ZÀ-Ỹ]/.test(raw)) return null;
+  }
   return key;
 }
 function nameCatFor(text){
@@ -2648,7 +2809,7 @@ function repeatGroups(){
     if(!groups[key]) groups[key]={key,count:0,net:0,labels:{},cats:{},types:{}};
     const g=groups[key];
     g.count++; g.net += t.type==='in'?t.amount:-t.amount;
-    const label=(t.customerName||(t.recipient&&t.recipient.name)||t.note||key).trim();
+    const label=(repeatContentOf(t)||key).trim();
     g.labels[label]=(g.labels[label]||0)+1;
     g.cats[t.cat]=(g.cats[t.cat]||0)+1;
     g.types[t.type]=(g.types[t.type]||0)+1;
@@ -2716,7 +2877,7 @@ function openCustomCats(){
       + '<span class="mini-amt amt">'+(net<0?'−':'+')+fmt(Math.abs(net))+'</span></button>';
   }).join('');
   utilSheet('🏷️ Danh mục riêng',
-    'Danh mục chị tự tạo cho một sản phẩm hoặc nội dung hay lặp lại. Khoản nào có tên/nội dung giống tên đã gắn, app tự xếp vào danh mục này. Khi có từ 3 khoản cùng tên, tab Ghi sẽ gợi ý tạo danh mục riêng.',
+    'Danh mục chị tự tạo cho một sản phẩm hoặc nội dung hay lặp lại. Khoản nào có tên/nội dung giống tên đã gắn, app tự xếp vào danh mục này. Khi có từ 3 khoản chi cùng một nội dung thật, tab Ghi sẽ gợi ý tạo danh mục riêng (không gợi ý theo ngân hàng/tài khoản/tên người).',
     (rows?'<div class="card">'+rows+'</div>':emptyHtml('🏷️','Chưa có danh mục riêng nào.<br>Bấm nút dưới để tạo danh mục đầu tiên.'))
     + '<div class="btn-row"><button class="btn" id="customAdd">＋ Tạo danh mục riêng</button></div>');
   document.getElementById('customAdd').onclick=()=>openCreateCustomCat(null,null,()=>openCustomCats());
@@ -2915,7 +3076,7 @@ function openScanSheet(){
     if(p.confident){
       closeSheet(); switchTab('ghi');
       const tx=addTx({type:p.type, amount:p.amount, cat:p.cat, wallet:walletForBank(p.bank),
-        note:p.note||('Quét ảnh '+p.bank), counterparty:p.counterparty||null, customerName:p.customerName||null,
+        note:p.note||('Quét ảnh '+p.bank), placeholder:!!p.placeholderNote || !p.note, counterparty:p.counterparty||null, customerName:p.customerName||null,
         raw:p.raw, img:imgData||null, date:new Date().toISOString(), auto:true});
       toast('Đã ghi từ ảnh: '+(tx.type==='in'?'+':'−')+fmt(tx.amount));
     } else {
@@ -2939,7 +3100,7 @@ function openScanSheet(){
 function openReviewSheet(){
   let body;
   if(!S.review.length){
-    body=emptyHtml('✅','Không có khoản nào cần xem lại.<br>Thông báo nào app chưa đọc chắc sẽ nằm ở đây.');
+    body=emptyHtml('✅','Không có khoản nào cần xem lại.<br>Chỉ khoản giao dịch thật app chưa chắc danh mục mới nằm ở đây. Quảng cáo và khoản 0đ app tự bỏ qua.');
   } else {
     body='<div class="card">'+S.review.map(r=>{
       const c=catById(r.cat);
@@ -2952,13 +3113,13 @@ function openReviewSheet(){
         + '<button class="ra-del" data-rv-del="'+r.id+'">✕</button></div></div>';
     }).join('')+'</div>';
   }
-  utilSheet('⚠️ Khoản cần xem lại','Các khoản này app chưa đọc chắc nên chưa ghi tự động. Chị xem lại rồi bấm "Đúng, ghi sổ" hoặc sửa lại, app sẽ nhớ để lần sau đúng hơn.',body);
+  utilSheet('⚠️ Khoản cần xem lại','Các khoản giao dịch thật này app chưa chắc danh mục/thu-chi nên chưa ghi tự động. Quảng cáo và khoản 0đ app đã tự bỏ qua, không nằm ở đây. Chị xem lại rồi bấm "Đúng, ghi sổ" hoặc sửa lại, app sẽ nhớ để lần sau đúng hơn.',body);
   sheet.querySelectorAll('[data-rv-ok]').forEach(b=>b.onclick=()=>{
     const r=S.review.find(x=>x.id===b.dataset.rvOk); if(!r) return;
     S.review=S.review.filter(x=>x.id!==r.id);
     const tx=addTx({type:r.type, amount:r.amount, cat:r.cat, wallet:walletForBank(r.bank),
       note:r.note||('Thông báo '+r.bank), counterparty:r.counterparty||null, customerName:r.customerName||null,
-      raw:r.raw||'', date:new Date().toISOString(), auto:true});
+      raw:r.raw||'', date:new Date().toISOString(), auto:true, confirmed:true});
     learnFrom(r); toast('Đã ghi '+fmt(tx.amount)); openReviewSheet();
   });
   sheet.querySelectorAll('[data-rv-edit]').forEach(b=>b.onclick=()=>{
@@ -3761,13 +3922,17 @@ document.getElementById('eyeBtn').onclick = ()=>{ S.settings.hideAmt=!S.settings
 document.getElementById('mPrev').onclick = ()=>{ viewMonth.m--; if(viewMonth.m<0){viewMonth.m=11;viewMonth.y--;} render(); };
 document.getElementById('mNext').onclick = ()=>{ viewMonth.m++; if(viewMonth.m>11){viewMonth.m=0;viewMonth.y++;} render(); };
 applyTheme();
+const cleanedCount = cleanLedger();
 const migrated = migrateReview();
 render();
-if(migrated.length){
+if(cleanedCount || migrated.length){
   setTimeout(()=>{
-    toast('Đã tự ghi '+migrated.length+' khoản đang chờ duyệt');
+    const parts = [];
+    if(cleanedCount) parts.push('đã dọn '+cleanedCount+' khoản ghi sai/trùng do quảng cáo');
+    if(migrated.length) parts.push('đã tự ghi '+migrated.length+' khoản đang chờ duyệt');
+    toast('App '+parts.join(', '));
     if(migrated.length===1) speakTx(migrated[0]);
-    else speak('Đã tự ghi '+migrated.length+' khoản đang chờ duyệt trong sổ.');
+    else if(migrated.length>1) speak('Đã tự ghi '+migrated.length+' khoản đang chờ duyệt trong sổ.');
   }, 600);
 }
 if(!S.settings.seenGuide){ S.settings.seenGuide=true; save();
